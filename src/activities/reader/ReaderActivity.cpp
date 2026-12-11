@@ -22,6 +22,7 @@
 #include "activities/RenderLock.h"
 #include "sync/ReadingSessionLog.h"
 #include "util/PluginEvents.h"
+#include "util/ReadingPet.h"
 
 ReaderActivity::ReaderActivity(const char* name, GfxRenderer& renderer, MappedInputManager& mappedInput,
                                std::string bookPath, const bool allowFastInitialRefresh)
@@ -138,6 +139,11 @@ void ReaderActivity::onExit() {
 void ReaderActivity::prepareForSleep() { flushReaderSession(); }
 
 void ReaderActivity::flushReaderSession() {
+  if (readingPet::recordSession(APP_STATE.petProgress, readerSession.activeReadingSeconds(),
+                                readerSession.forwardPagesRead())) {
+    readingPet::markSessionFinished();
+  }
+
   if (!readerSession.isEmitWorthy()) {
     readerSession.reset();
     return;

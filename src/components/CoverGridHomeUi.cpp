@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "MappedInputManager.h"
+#include "ReadingPetBadge.h"
 #include "UITheme.h"
 #include "icons/blocks.h"
 #include "icons/book.h"
@@ -134,9 +135,20 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
     rect.width = width;
     return rect;
   };
+  Rect nextPetBadgeRect{};
   if (books->empty()) {
     drawTabs(screen, fitTabWidth(tabRect.inset(fui::Insets{0, COVER_CELL_INSET, 0, COVER_CELL_INSET})));
-    drawEmpty(screen);
+    const int emptyBottom = drawEmpty(screen);
+    if (petStatus) {
+      const fui::Rect body = screen.body();
+      const int petTop = emptyBottom + theme.spaceLg;
+      const int petBottom = std::min<int>(body.y + body.height, tabRect.y - 4);
+      if (petBottom > petTop) {
+        nextPetBadgeRect =
+            readingPetBadge::draw(renderer, Rect{body.x, petTop, body.width, petBottom - petTop}, *petStatus);
+      }
+    }
+    drawnPetBadgeRect = nextPetBadgeRect;
     drawHeaderBand();
     return;
   }
@@ -153,6 +165,21 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
                                                      screen.target().lineHeight(theme.smallText.font) * 2 + 32));
   drawCurrent(screen, screen.takeTop(featuredHeight, theme.spaceSm), coverRowHeight);
   drawGrid(screen);
+  if (petStatus && books->size() < MAX_BOOKS) {
+    // Bottom-right grid row is open when fewer than MAX_BOOKS fill the 3x2 grid.
+    const int gridItems = static_cast<int>(books->size()) - 1;
+    const int secondRowFilled = std::max(0, gridItems - GRID_COLUMNS);
+    const int colSpan = gridBounds.width / GRID_COLUMNS;
+    const int openLeft = gridBounds.x + secondRowFilled * colSpan;
+    const int openRight = gridBounds.x + gridBounds.width - grid.cellInset.right;
+    const int secondRowTop = gridBounds.y + grid.rowHeight + grid.rowGap;
+    const int petBottom = std::min<int>(secondRowTop + grid.rowHeight - grid.cellInset.bottom, tabRect.y - 4);
+    if (openRight > openLeft && petBottom > secondRowTop) {
+      nextPetBadgeRect = readingPetBadge::draw(
+          renderer, Rect{openLeft, secondRowTop, openRight - openLeft, petBottom - secondRowTop}, *petStatus);
+    }
+  }
+  drawnPetBadgeRect = nextPetBadgeRect;
   tabRect.x = gridBounds.x + grid.cellInset.left;
   tabRect.width = gridBounds.width - grid.cellInset.left - grid.cellInset.right;
   drawTabs(screen, fitTabWidth(tabRect));
@@ -167,7 +194,7 @@ void CoverGridHomeUi::drawHeaderBand() {
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.batteryBarHeight}, nullptr);
 }
 
-void CoverGridHomeUi::drawEmpty(UiScreen& screen) {
+int CoverGridHomeUi::drawEmpty(UiScreen& screen) {
   const auto& theme = screen.theme();
   const auto body = screen.body();
   auto title = theme.titleText;
@@ -185,6 +212,7 @@ void CoverGridHomeUi::drawEmpty(UiScreen& screen) {
   screen.target().text(fui::Rect{body.x, y, body.width, titleHeight}, tr(STR_NO_OPEN_BOOK), title);
   y += titleHeight + theme.spaceSm;
   screen.target().text(fui::Rect{body.x, y, body.width, messageHeight}, tr(STR_START_READING), message);
+  return y + messageHeight;
 }
 
 void CoverGridHomeUi::drawCurrent(UiScreen& screen, fui::Rect rect, const int coverRowHeight) {

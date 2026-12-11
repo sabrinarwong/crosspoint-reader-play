@@ -119,4 +119,29 @@ TEST(ReaderSession, MonotonicElapsedHandlesMillisWrap) {
   EXPECT_EQ(session.durationSeconds(), 5u);
 }
 
+TEST(ReaderSession, TracksMonotonicActiveReadingWithoutTrustedClock) {
+  ReaderSession session;
+  anchor(session, 1000, 0, 1000);
+  // Rapid flip (< 2s) is ignored.
+  turnAndRender(session, true, true, 2500, 0, 1100);
+  EXPECT_EQ(session.activeReadingSeconds(), 0u);
+  EXPECT_EQ(session.forwardPagesRead(), 0u);
+
+  // Genuine forward dwell counts even when trustedEpoch is 0.
+  turnAndRender(session, true, true, 12500, 0, 1200);
+  EXPECT_EQ(session.durationSeconds(), 0u);
+  EXPECT_FALSE(session.isEmitWorthy());
+  EXPECT_EQ(session.activeReadingSeconds(), 10u);
+  EXPECT_EQ(session.forwardPagesRead(), 1u);
+
+  // Backward turn does not count.
+  turnAndRender(session, false, true, 22500, 0, 1100);
+  EXPECT_EQ(session.activeReadingSeconds(), 10u);
+  EXPECT_EQ(session.forwardPagesRead(), 1u);
+
+  session.reset();
+  EXPECT_EQ(session.activeReadingSeconds(), 0u);
+  EXPECT_EQ(session.forwardPagesRead(), 0u);
+}
+
 }  // namespace

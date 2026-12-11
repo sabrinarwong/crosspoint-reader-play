@@ -10,6 +10,8 @@
 #include "components/bars/tab-bar.h"
 #include "components/media/book-card.h"
 #include "components/media/cover-grid.h"
+#include "components/themes/BaseTheme.h"
+#include "util/ReadingPet.h"
 
 class CoverGridHomeUi final : public UiAppHost {
  public:
@@ -25,6 +27,9 @@ class CoverGridHomeUi final : public UiAppHost {
   void begin(const std::vector<RecentBook>& books, SlotTab slotTab, bool hasContinueReading);
   void refreshCoverPaths();
   void setSelection(int selection) { selected = selection; }
+  void setPetStatus(const readingPet::PetStatus* status) { petStatus = status; }
+  Rect petBadgeRect() const { return drawnPetBadgeRect; }
+  int currentProgress() const { return progress; }
   int selectedAction(const MappedInputManager& input);
   // Exact generation height, shared by every slot and recorded during draw.
   // Thumbs must be generated at the drawn size: rescaling a dithered 1-bit
@@ -37,7 +42,7 @@ class CoverGridHomeUi final : public UiAppHost {
   static void onAction(const freeink::ui::ActionEvent& event, void* user);
   void draw(UiScreen& screen);
   void drawHeaderBand();
-  void drawEmpty(UiScreen& screen);
+  int drawEmpty(UiScreen& screen);
   void drawCurrent(UiScreen& screen, freeink::ui::Rect rect, int coverRowHeight);
   void drawGrid(UiScreen& screen);
   freeink::ui::Rect layoutGrid(freeink::ui::Rect rect);
@@ -64,4 +69,6 @@ class CoverGridHomeUi final : public UiAppHost {
   freeink::ui::Rect gridBounds{};
   freeink::ui::TabBarProps tabs;
   std::array<freeink::ui::TabItem, 5> tabItems;
+  const readingPet::PetStatus* petStatus = nullptr;
+  Rect drawnPetBadgeRect{};
 };

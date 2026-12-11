@@ -6,9 +6,9 @@
 #include "RecentBooksStore.h"
 #include "activities/Activity.h"
 #include "components/CoverGridHomeUi.h"
+#include "components/themes/BaseTheme.h"
 #include "util/ButtonNavigator.h"
-
-struct Rect;
+#include "util/ReadingPet.h"
 
 class HomeActivity final : public Activity {
   std::unique_ptr<CoverGridHomeUi> coverGridUi;
@@ -28,6 +28,9 @@ class HomeActivity final : public Activity {
   }
   bool hasContinueReading = false;
   int continueReadingProgress = -1;
+  readingPet::PetStatus petStatus{};
+  Rect petBadgeRect{};
+  bool petSessionSpark = false;
   bool coverRendered = false;      // Track if cover has been rendered once
   bool coverBufferStored = false;  // Track if cover buffer is stored
   uint8_t* coverBuffer = nullptr;  // HomeActivity's own buffer for cover image
@@ -90,6 +93,9 @@ class HomeActivity final : public Activity {
   void fillCoverGridFromLibrary();
   void resolveGridCoverPaths();
   void loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect);
+  void evaluatePet(bool allowEvolutionBanner);
+  void cyclePetPhrase();
+  bool tryHandlePetTap();
 
  public:
   explicit HomeActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,

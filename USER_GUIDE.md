@@ -113,6 +113,8 @@ The Home screen is the main entry point to the firmware. From here you can navig
 
 When saved reading progress is available, Lyra shows the percentage and a progress bar below the book title and author.
 
+When **Reading Pet** is enabled (**Settings → Display → Reading Pet**), the Home screen menu sits in the left half and your companion appears in the right half with a speech bubble, pixel-art sprite, level, and progress bar (on Cover Grid, it uses the open space in the bottom cover row when the grid is not full, and hides automatically when full). Active reading time and forward page turns are saved in `/.crosspoint/state.json` to level up and evolve your companion (Charmander starts at Lv.5, evolves into Charmeleon at Lv.16, and evolves into Charizard at Lv.36). Phrases rotate across visits and react to your reading state; on touch devices, tapping the companion cycles to another phrase.
+
 ### 3.2 Reading Mode
 
 See [Reading Mode](#4-reading-mode) below for more information.
@@ -263,6 +265,11 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "RoundedRaff" - A rounded theme with additional visual styling
 
 - **UI Font**: Choose the font used for menus, library titles, and other interface text. See [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
+
+- **Reading Pet**: Choose whether to show a reading companion beside the **[Home Screen](#31-home-screen)** menu:
+
+  - "Off" (default) - Hide the reading pet and keep the full-width menu
+  - "Charmander" - Show Charmander (evolves into Charmeleon and Charizard as you read)
 
 - **Sunlight Fading Fix**: Configure whether to enable a software-fix for the issue where white X4 models may fade when used in direct sunlight:
   

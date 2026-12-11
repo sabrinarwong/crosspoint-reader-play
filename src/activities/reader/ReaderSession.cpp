@@ -15,17 +15,27 @@ void ReaderSession::noteTurn(const bool forward, const bool succeeded) { pending
 
 void ReaderSession::onRenderComplete(const uint32_t monotonicMs, const int64_t trustedEpoch, const int progressBp) {
   const uint16_t progress = clampProgress(progressBp);
-  if (pendingForward && hasAnchor && anchorEpoch > 0) {
+  if (pendingForward && hasAnchor) {
     const uint32_t elapsedSeconds = (monotonicMs - anchorMs) / 1000;
     if (elapsedSeconds >= MIN_DWELL_SECONDS) {
       const uint32_t contribution = std::min(elapsedSeconds, MAX_DWELL_SECONDS);
-      if (duration == 0) {
-        startEpoch = anchorEpoch;
-        startProgress = anchorProgress;
-        endProgress = anchorProgress;
+      if (UINT32_MAX - activeSeconds < contribution) {
+        activeSeconds = UINT32_MAX;
+      } else {
+        activeSeconds += contribution;
       }
-      duration += contribution;
-      endProgress = std::max(endProgress, progress);
+      if (forwardPages < UINT16_MAX) {
+        ++forwardPages;
+      }
+      if (anchorEpoch > 0) {
+        if (duration == 0) {
+          startEpoch = anchorEpoch;
+          startProgress = anchorProgress;
+          endProgress = anchorProgress;
+        }
+        duration += contribution;
+        endProgress = std::max(endProgress, progress);
+      }
     }
   }
 
@@ -41,9 +51,11 @@ void ReaderSession::reset() {
   anchorEpoch = 0;
   startEpoch = 0;
   duration = 0;
+  activeSeconds = 0;
   anchorProgress = 0;
   startProgress = 0;
   endProgress = 0;
+  forwardPages = 0;
   hasAnchor = false;
   pendingForward = false;
 }

@@ -3,6 +3,8 @@
 #include <array>
 #include <utility>
 
+#include "util/ReadingPet.h"
+
 void forEachBaseSetting(SettingVisitor visit, void* context) {
   // Load and save walk this list, so every condition here must be fixed before
   // settings load. Runtime probes belong in isHiddenOnDevice().
@@ -29,6 +31,14 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
     values[CrossPointSettings::STATUS_BAR_CLOCK_LEFT] = StrId::STR_DIR_LEFT;
     return values;
   }();
+  static_assert(CrossPointSettings::READING_PET_COUNT == readingPet::SPECIES_COUNT + 1,
+                "READING_PET enum must stay in lockstep with readingPet::SPECIES_COUNT");
+  static constexpr auto READING_PET_VALUES = [] {
+    std::array<StrId, CrossPointSettings::READING_PET_COUNT> values{};
+    values[CrossPointSettings::PET_OFF] = StrId::STR_STATE_OFF;
+    values[CrossPointSettings::PET_CHARMANDER] = StrId::STR_PET_CHARMANDER;
+    return values;
+  }();
 
   const auto emit = [visit, context](auto&& info) { visit(context, info); };
   // --- Display ---
@@ -51,6 +61,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          "refreshFrequency", StrId::STR_CAT_DISPLAY));
   emit(SettingInfo::Enum(StrId::STR_UI_THEME, &CrossPointSettings::uiTheme, homeThemeValues(), "uiTheme",
                          StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::StaticEnum(StrId::STR_READING_PET, &CrossPointSettings::readingPet, READING_PET_VALUES,
+                               "readingPet", StrId::STR_CAT_DISPLAY));
   if (!BoardConfig::hasTouch()) {
     auto fadingFix = SettingInfo::Toggle(StrId::STR_SUNLIGHT_FADING_FIX, &CrossPointSettings::fadingFix, "fadingFix",
                                          StrId::STR_CAT_DISPLAY);

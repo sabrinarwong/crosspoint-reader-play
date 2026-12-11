@@ -1,6 +1,7 @@
 #include "HomeActivity.h"
 
 #include <Bitmap.h>
+#include <BoardConfig.h>
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
@@ -24,9 +25,23 @@
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
+#include "activities/RenderLock.h"
+#include "components/ReadingPetBadge.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
+
+namespace {
+constexpr int PET_SPLIT_MIN_CONTENT_WIDTH = 360;
+constexpr int PET_SPLIT_GUTTER = 6;
+
+bool homePetSplitActive(const Rect content) {
+  return readingPet::speciesFromSetting(SETTINGS.readingPet) != readingPet::PetSpecies::None &&
+         content.width >= PET_SPLIT_MIN_CONTENT_WIDTH;
+}
+
+int homeMenuSplitX(const Rect content) { return content.x + (content.width * 54) / 100; }
+}  // namespace
 
 int HomeActivity::getMenuItemCount() const {
   int count = 4;  // File Browser, Library, File transfer, Settings
@@ -291,9 +306,17 @@ void HomeActivity::onEnter() {
                        : slot == HomeMenuItem::OPDS_BROWSER ? CoverGridHomeUi::SlotTab::OPDS
                                                             : CoverGridHomeUi::SlotTab::NONE,
                        hasContinueReading);
+    continueReadingProgress = coverGridUi->currentProgress();
   } else if (hasContinueReading &&
-             (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID)) {
+             (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID ||
+              SETTINGS.readingPet != CrossPointSettings::PET_OFF)) {
     continueReadingProgress = loadBookProgress(recentBooks.front().path);
+  }
+
+  petSessionSpark = readingPet::consumeSessionFinished();
+  evaluatePet(/*allowEvolutionBanner=*/true);
+  if (coverGridUi) {
+    coverGridUi->setPetStatus(&petStatus);
   }
 
   const auto base = static_cast<int>(recentBooks.size());
@@ -424,6 +447,9 @@ void HomeActivity::loop() {
       activateSelection();
       return;
     }
+    if (tryHandlePetTap()) {
+      return;
+    }
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       activateSelection();
       return;
@@ -487,12 +513,15 @@ void HomeActivity::loop() {
   const int menuTop = metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset;
   const int renderedMenuCount =
       menuCount - (metrics.homeContinueReadingInMenu ? 0 : static_cast<int>(recentBooks.size()));
+  const bool petSplitActive = homePetSplitActive(content);
+  const int menuMinX = petSplitActive ? content.x + metrics.contentSidePadding : 0;
+  const int menuMaxX = petSplitActive ? homeMenuSplitX(content) : INT32_MAX;
   int menuRow = -1;
   // Row height from the theme, not the metrics table: RoundedRaff draws
   // font-derived rows and the touch grid must match the visuals exactly.
   const int menuRowHeight = GUI.getMenuRowHeight(renderer);
   const auto menuTouch = mappedInput.rowTouch(menuRow, menuTop, menuRowHeight + metrics.menuSpacing, renderedMenuCount,
-                                              0, INT32_MAX, menuRowHeight);
+                                              menuMinX, menuMaxX, menuRowHeight);
   if (menuTouch != MappedInputManager::RowTouch::None) {
     const int touchedIndex =
         metrics.homeContinueReadingInMenu ? menuRow : menuRow + static_cast<int>(recentBooks.size());
@@ -506,6 +535,10 @@ void HomeActivity::loop() {
       haptic_feedback::touchAction();
       activateSelection();
     }
+    return;
+  }
+
+  if (tryHandlePetTap()) {
     return;
   }
 
@@ -604,15 +637,38 @@ void HomeActivity::render(RenderLock&&) {
     menuIcons.insert(menuIcons.begin(), Book);
   }
 
+  const int menuTop = metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset;
+  const bool petSplitActive = homePetSplitActive(content);
+  const int splitX = homeMenuSplitX(content);
+  const int menuWidth = petSplitActive ? (splitX - content.x) + metrics.contentSidePadding : content.width;
+  const Rect menuRect{content.x, menuTop, menuWidth,
+                      pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
+                                    metrics.homeMenuTopOffset + metrics.buttonHintsHeight)};
   GUI.drawButtonMenu(
-      renderer,
-      Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset, content.width,
-           pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
-                         metrics.homeMenuTopOffset + metrics.buttonHintsHeight)},
-      static_cast<int>(menuItems.size()),
+      renderer, menuRect, static_cast<int>(menuItems.size()),
       metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
       [&menuItems](int index) { return std::string(menuItems[index]); },
       [&menuIcons](int index) { return menuIcons[index]; });
+
+  // When Reading Pet is enabled, split the lower Home band: left half holds the
+  // menu rows and right half showcases the pet, speech bubble, and level/XP.
+  if (petSplitActive) {
+    const int hintsTop = content.y + content.height - metrics.buttonHintsHeight;
+    const int bottomCorner = BoardConfig::ACTIVE.bottomCornerRadius != 0 ? BoardConfig::ACTIVE.bottomCornerRadius
+                                                                         : BoardConfig::ACTIVE.cornerRadius;
+    const int rightEdgeClearance =
+        metrics.buttonHintsHeight == 0
+            ? std::max(metrics.contentSidePadding, bottomCorner - (pageWidth - content.x - content.width))
+            : metrics.contentSidePadding;
+    const int petLeft = splitX + PET_SPLIT_GUTTER;
+    const int petRight = content.x + content.width - rightEdgeClearance;
+    const int petTop = menuTop + (SETTINGS.uiTheme == CrossPointSettings::CLASSIC ? metrics.verticalSpacing : 0);
+    const int petBottom = hintsTop - 6;
+    const Rect petArea{petLeft, petTop, std::max(0, petRight - petLeft), std::max(0, petBottom - petTop)};
+    petBadgeRect = readingPetBadge::draw(renderer, petArea, petStatus);
+  } else {
+    petBadgeRect = Rect{};
+  }
 
   const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
                                             tr(STR_DIR_DOWN));
@@ -626,6 +682,43 @@ void HomeActivity::render(RenderLock&&) {
     const int themeThumbHeight = GUI.homeCoverThumbHeight(renderer);
     loadRecentCovers(themeThumbHeight > 0 ? themeThumbHeight : metrics.homeCoverHeight);
   }
+}
+
+void HomeActivity::evaluatePet(const bool allowEvolutionBanner) {
+  const auto species = readingPet::speciesFromSetting(SETTINGS.readingPet);
+  const uint32_t phraseIdx = readingPet::nextPhraseIndex(APP_STATE.petProgress);
+  petStatus = readingPet::evaluate(species, APP_STATE.petProgress, hasContinueReading, continueReadingProgress,
+                                   petSessionSpark, phraseIdx);
+  if (allowEvolutionBanner && petStatus.newlyEvolved) {
+    APP_STATE.petProgress.lastSeenStage = static_cast<uint8_t>(petStatus.stage);
+    APP_STATE.saveToFile();
+  }
+}
+
+void HomeActivity::cyclePetPhrase() { evaluatePet(/*allowEvolutionBanner=*/false); }
+
+bool HomeActivity::tryHandlePetTap() {
+  int tapX = 0;
+  int tapY = 0;
+  if (!mappedInput.wasScreenTapped(tapX, tapY)) {
+    return false;
+  }
+  {
+    // Serialize petStatus / badge rect access against the background render task.
+    RenderLock lock(*this);
+    const Rect activeRect = coverGridUi ? coverGridUi->petBadgeRect() : petBadgeRect;
+    if (activeRect.width <= 0 || activeRect.height <= 0 || tapX < activeRect.x ||
+        tapX >= activeRect.x + activeRect.width || tapY < activeRect.y || tapY >= activeRect.y + activeRect.height) {
+      return false;
+    }
+    cyclePetPhrase();
+    if (coverGridUi) {
+      coverGridUi->setPetStatus(&petStatus);
+    }
+  }
+  haptic_feedback::touchAction();
+  requestUpdate();
+  return true;
 }
 
 void HomeActivity::onRecentBookSelected(const std::string& path) { activityManager.goToReader(path); }

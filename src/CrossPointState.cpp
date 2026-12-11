@@ -45,6 +45,10 @@ void CrossPointState::toJson(JsonDocument& doc) const {
   doc["readerActivityLoadCount"] = readerActivityLoadCount;
   doc["lastSleepFromReader"] = lastSleepFromReader;
   doc["showBootScreen"] = showBootScreen;
+  doc["petReadingSeconds"] = petProgress.readingSeconds;
+  doc["petPagesTurned"] = petProgress.pagesTurned;
+  doc["petSessionsCompleted"] = petProgress.sessionsCompleted;
+  doc["petLastSeenStage"] = petProgress.lastSeenStage;
 }
 
 bool CrossPointState::fromJson(JsonVariantConst doc) {
@@ -59,5 +63,9 @@ bool CrossPointState::fromJson(JsonVariantConst doc) {
   readerActivityLoadCount = doc["readerActivityLoadCount"] | static_cast<uint8_t>(0);
   lastSleepFromReader = doc["lastSleepFromReader"] | false;
   showBootScreen = doc["showBootScreen"] | true;
+  petProgress.readingSeconds = doc["petReadingSeconds"] | static_cast<uint32_t>(0);
+  petProgress.pagesTurned = doc["petPagesTurned"] | static_cast<uint32_t>(0);
+  petProgress.sessionsCompleted = doc["petSessionsCompleted"] | static_cast<uint16_t>(0);
+  petProgress.lastSeenStage = doc["petLastSeenStage"] | static_cast<uint8_t>(0);
   return true;
 }
