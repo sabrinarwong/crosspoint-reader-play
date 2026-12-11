@@ -267,8 +267,11 @@ EpubReaderActivity::~EpubReaderActivity() {
 }
 
 bool EpubReaderActivity::loadBook() {
+  loadProtectionError.clear();
+  loadFailureReason = Epub::LoadError::None;
   auto loadedEpub = makeUniqueNoThrow<Epub>(bookPath, "/.crosspoint");
   if (!loadedEpub) {
+    loadFailureReason = Epub::LoadError::OutOfMemory;
     LOG_ERR("ERS", "Failed to allocate EPUB object");
     return false;
   }
@@ -289,6 +292,7 @@ bool EpubReaderActivity::loadBook() {
     // Surfaced by handleLoadFailure() as a dialog; loadedEpub dies with this
     // scope, so carry the reason out in a member.
     loadProtectionError = loadedEpub->getProtectionError();
+    loadFailureReason = loadedEpub->getLoadError();
     LOG_ERR("ERS", "Failed to load EPUB%s%s", loadProtectionError.empty() ? "" : ": ", loadProtectionError.c_str());
     return false;
   }
@@ -1640,11 +1644,42 @@ bool EpubReaderActivity::skipPages(int amount) {
   return false;
 }
 
-// Failed protected open: show the standard option dialog (wrapped message)
-// instead of silently falling back to the previous screen. Exact error
-// strings are set by openProtectedBook (ContentProtection.cpp).
+// Failed open: show the standard option dialog (wrapped message) instead of
+// silently falling back to the previous screen.
 bool EpubReaderActivity::handleLoadFailure() {
-  if (loadProtectionError.empty()) return false;
+  if (loadProtectionError.empty()) {
+    const char* options[1] = {I18N.get(StrId::STR_OK_BUTTON)};
+    const char* title = I18N.get(StrId::STR_INDEX_FAILED);
+    const char* detail = nullptr;
+    switch (loadFailureReason) {
+      case Epub::LoadError::OutOfMemory:
+        detail = I18N.get(StrId::STR_EPUB_ERR_OOM);
+        break;
+      case Epub::LoadError::CannotOpenFile:
+        detail = I18N.get(StrId::STR_EPUB_ERR_OPEN);
+        break;
+      case Epub::LoadError::InvalidContainer:
+        detail = I18N.get(StrId::STR_EPUB_ERR_CONTAINER);
+        break;
+      case Epub::LoadError::InvalidOpf:
+        detail = I18N.get(StrId::STR_EPUB_ERR_OPF);
+        break;
+      case Epub::LoadError::CacheWriteFailed:
+        detail = I18N.get(StrId::STR_EPUB_ERR_CACHE);
+        break;
+      case Epub::LoadError::BuildFailed:
+        detail = I18N.get(StrId::STR_EPUB_ERR_BUILD);
+        break;
+      case Epub::LoadError::None:
+      default:
+        title = "";
+        detail = I18N.get(StrId::STR_INDEX_FAILED);
+        break;
+    }
+    loadFailurePopup.showMessage(title, detail, options, 1, 0, [this](const int) { finish(); });
+    requestUpdate();
+    return true;
+  }
   const std::string& perr = loadProtectionError;
   StrId msg = StrId::STR_DRM_PROTECTED_FILE;
   bool offerSync = false;

@@ -37,6 +37,7 @@ bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) c
   const bool sizeFound = sharedZip ? sharedZip->getInflatedFileSize(containerPath, &containerSize)
                                    : getItemSize(containerPath, &containerSize);
   if (!sizeFound) {
+    loadError = LoadError::InvalidContainer;
     LOG_ERR("EBP", "Could not find or size META-INF/container.xml");
     return false;
   }
@@ -44,6 +45,7 @@ bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) c
   ContainerParser containerParser(containerSize);
 
   if (!containerParser.setup()) {
+    loadError = LoadError::OutOfMemory;
     return false;
   }
 
@@ -51,12 +53,14 @@ bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) c
   const bool read = sharedZip ? sharedZip->readFileToStream(containerPath, containerParser, 512)
                               : readItemContentsToStream(containerPath, containerParser, 512);
   if (!read) {
+    loadError = LoadError::InvalidContainer;
     LOG_ERR("EBP", "Could not read META-INF/container.xml");
     return false;
   }
 
   // Extract the result
   if (containerParser.fullPath.empty()) {
+    loadError = LoadError::InvalidContainer;
     LOG_ERR("EBP", "Could not find valid rootfile in container.xml");
     return false;
   }
@@ -85,6 +89,7 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
   const bool sizeFound = sharedZip ? sharedZip->getInflatedFileSize(lookupPath.c_str(), &contentOpfSize)
                                    : getItemSize(contentOpfFilePath, &contentOpfSize);
   if (!sizeFound) {
+    loadError = LoadError::InvalidOpf;
     LOG_ERR("EBP", "Could not get size of content.opf");
     return false;
   }
@@ -92,6 +97,7 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
   ContentOpfParser opfParser(getCachePath(), getBasePath(), contentOpfSize,
                              writeSpineEntries ? bookMetadataCache.get() : nullptr, metadataOnly);
   if (!opfParser.setup()) {
+    loadError = LoadError::OutOfMemory;
     LOG_ERR("EBP", "Could not setup content.opf parser");
     return false;
   }
@@ -99,6 +105,7 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
   const bool read = sharedZip ? sharedZip->readFileToStream(lookupPath.c_str(), opfParser, 1024, metadataOnly)
                               : readItemContentsToStream(contentOpfFilePath, opfParser, 1024, metadataOnly);
   if (!read) {
+    loadError = LoadError::InvalidOpf;
     LOG_ERR("EBP", "Could not read content.opf");
     return false;
   }
@@ -485,6 +492,7 @@ bool Epub::openProtection() {
 }
 
 bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
+  loadError = LoadError::None;
   LOG_DBG("EBP", "Loading ePub: %s", filepath.c_str());
 
   if (!openProtection()) return false;
@@ -494,6 +502,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   // Always create CssParser - needed for inline style parsing even without CSS files
   cssParser = makeUniqueNoThrow<CssParser>(cachePath);
   if (!bookMetadataCache || !cssParser) {
+    loadError = LoadError::OutOfMemory;
     LOG_ERR("EBP", "OOM: metadata cache or CSS parser");
     return false;
   }
@@ -572,17 +581,27 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::buildTxtCache(filepath, cachePath, bookMetadataCache);
+    if (!Txt::buildTxtCache(filepath, cachePath, bookMetadataCache)) {
+      loadError = LoadError::BuildFailed;
+      return false;
+    }
+    return true;
   }
 
   // Cache doesn't exist or is invalid, build it
   LOG_DBG("EBP", "Cache not found, building spine/TOC cache");
   setupCacheDir();
+  if (!Storage.exists(cachePath.c_str())) {
+    loadError = LoadError::CacheWriteFailed;
+    LOG_ERR("EBP", "Cache dir missing after mkdir: %s", cachePath.c_str());
+    return false;
+  }
 
   const uint32_t indexingStart = millis();
 
   // Begin building cache - stream entries to disk immediately
   if (!bookMetadataCache->beginWrite()) {
+    loadError = LoadError::CacheWriteFailed;
     LOG_ERR("EBP", "Could not begin writing cache");
     return false;
   }
@@ -591,20 +610,28 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   // entries still go through the content decryptor.
   ZipFile zip(filepath);
   ZipFile* sharedZip = !decryptor && zip.open() ? &zip : nullptr;
+  if (!decryptor && !sharedZip) {
+    loadError = LoadError::CannotOpenFile;
+    LOG_ERR("EBP", "Could not open EPUB archive: %s", filepath.c_str());
+    return false;
+  }
 
   // OPF Pass
   const uint32_t opfStart = millis();
   BookMetadataCache::BookMetadata bookMetadata;
   if (!bookMetadataCache->beginContentOpfPass()) {
+    loadError = LoadError::CacheWriteFailed;
     LOG_ERR("EBP", "Could not begin writing content.opf pass");
     return false;
   }
   if (!parseContentOpf(bookMetadata, true, false, sharedZip, /*normalizeLookup=*/sharedZip != nullptr)) {
+    if (loadError == LoadError::None) loadError = LoadError::InvalidOpf;
     LOG_ERR("EBP", "Could not parse content.opf");
     return false;
   }
   discoverCssFilesFromZip(sharedZip);
   if (!bookMetadataCache->endContentOpfPass()) {
+    loadError = LoadError::CacheWriteFailed;
     LOG_ERR("EBP", "Could not end writing content.opf pass");
     return false;
   }
@@ -613,6 +640,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   // TOC Pass - try EPUB 3 nav first, fall back to NCX
   const uint32_t tocStart = millis();
   if (!bookMetadataCache->beginTocPass()) {
+    loadError = LoadError::CacheWriteFailed;
     LOG_ERR("EBP", "Could not begin writing toc pass");
     return false;
   }
@@ -637,6 +665,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   }
 
   if (!bookMetadataCache->endTocPass()) {
+    loadError = LoadError::CacheWriteFailed;
     LOG_ERR("EBP", "Could not end writing toc pass");
     return false;
   }
@@ -645,6 +674,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
 
   // Close the cache files
   if (!bookMetadataCache->endWrite()) {
+    loadError = LoadError::CacheWriteFailed;
     LOG_ERR("EBP", "Could not end writing cache");
     return false;
   }
@@ -652,6 +682,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   // Build final book.bin
   const uint32_t buildStart = millis();
   if (!bookMetadataCache->buildBookBin(filepath, bookMetadata)) {
+    loadError = LoadError::BuildFailed;
     LOG_ERR("EBP", "Could not update mappings and sizes");
     return false;
   }
@@ -673,6 +704,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   // Reload the cache from disk so it's in the correct state
   bookMetadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
   if (!bookMetadataCache || !bookMetadataCache->load()) {
+    loadError = LoadError::BuildFailed;
     LOG_ERR("EBP", "Failed to reload cache after writing");
     return false;
   }

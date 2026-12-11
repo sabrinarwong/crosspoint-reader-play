@@ -32,7 +32,21 @@ HalStorage::HalStorage() {
 }
 
 // Setup calls begin() before any storage users start.
-bool HalStorage::begin() { return SDCard.begin(); }
+// On SPI ESP32-C3 boards (X3/X4), retry once after a short settle window when a
+// transient wake-up card error occurs. Non-C3, SDMMC, and OnePage targets keep
+// the SDK's own retry policy, and VolumeMountFailed / missing CS fail fast.
+bool HalStorage::begin() {
+  if (SDCard.begin()) return true;
+#if FREEINK_MCU_C3 && !FREEINK_SD_SDMMC
+  if (BoardConfig::ACTIVE.sd.cs >= 0 && !BoardConfig::isOnePage() &&
+      SDCard.startupError() != SDCardManager::StartupError::VolumeMountFailed) {
+    LOG_ERR("SD", "Mount failed on C3 wake; retrying once");
+    delay(60);
+    return SDCard.begin();
+  }
+#endif
+  return false;
+}
 
 // For the rest of the methods, we acquire the mutex to ensure thread safety
 

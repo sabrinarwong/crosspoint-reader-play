@@ -16,6 +16,16 @@ class ZipFile;
 
 class Epub {
  public:
+  enum class LoadError : uint8_t {
+    None = 0,
+    OutOfMemory,
+    CannotOpenFile,
+    InvalidContainer,
+    InvalidOpf,
+    CacheWriteFailed,
+    BuildFailed,
+  };
+
   struct SyncMetadata {
     std::string isbn;
     std::string asin;
@@ -45,6 +55,8 @@ class Epub {
   std::unique_ptr<freeink::content::ContentDecryptor> decryptor;
   // User-presentable reason the encrypted-entry accessor could not be opened.
   std::string protectionError;
+  // Failure category captured on non-DRM load() failure (locale-free, zero heap cost).
+  mutable LoadError loadError = LoadError::None;
 
   bool findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip = nullptr) const;
   bool parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, bool writeSpineEntries = true,
@@ -70,6 +82,8 @@ class Epub {
   const std::string& getPath() const;
   // Empty unless the encrypted-entry accessor failed to open.
   const std::string& getProtectionError() const { return protectionError; }
+  // Failure category from the most recent load() call, or LoadError::None on success.
+  LoadError getLoadError() const { return loadError; }
   const std::string& getTitle() const;
   const std::string& getAuthor() const;
   const std::string& getLanguage() const;
